@@ -1,0 +1,264 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <!-- Etiquetas PWA -->
+    <meta name="theme-color" content="#1e1c3a">
+    <link rel="manifest" href="./manifest.json">
+    <link rel="apple-touch-icon" href="./icon-192.png">
+    
+    <title>Control de Gastos</title>
+    
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: { keepBase: '#3a3e75', keepDark: '#1e1c3a', keepAccent: '#8b5cf6' }
+                }
+            }
+        }
+    </script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+
+    <style>
+        body {
+            background: linear-gradient(135deg, #2b2d5c 0%, #171533 100%);
+            color: #e2e8f0;
+            min-height: 100vh;
+            -webkit-tap-highlight-color: transparent; /* Quita el brillo al tocar en móviles */
+        }
+        .glass-panel {
+            background: rgba(255, 255, 255, 0.05);
+            backdrop-filter: blur(10px);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+        }
+    </style>
+</head>
+<body class="p-4 md:p-8 font-sans">
+
+    <div class="max-w-7xl mx-auto pb-10">
+        <header class="mb-6 text-center md:text-left">
+            <h1 class="text-3xl font-bold text-white tracking-wide">Control de Gastos</h1>
+            <p class="text-gray-400 mt-1 text-sm">Finanzas desde Google Keep</p>
+        </header>
+
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+            
+            <!-- Input Area -->
+            <div class="lg:col-span-1 glass-panel rounded-2xl p-5 flex flex-col h-fit">
+                <label for="expenseInput" class="text-sm font-semibold text-gray-300 mb-2 block">Pega tu texto aquí:</label>
+                <!-- Altura adaptada y padding amplio para toque -->
+                <textarea id="expenseInput" class="w-full min-h-[250px] bg-gray-900/50 text-white border border-gray-600 rounded-xl p-4 focus:outline-none focus:ring-2 focus:ring-keepAccent resize-none font-mono text-base" placeholder="Control de gastos&#10;17/05/26&#10;Cancha= 5"></textarea>
+                
+                <!-- Botón con altura mínima de 48px (py-4) para touch -->
+                <button onclick="processData()" class="mt-4 w-full min-h-[48px] bg-keepAccent hover:bg-purple-500 text-white font-bold py-4 px-4 rounded-xl shadow-lg shadow-purple-500/30 active:scale-95 transition-transform">
+                    Procesar Gastos
+                </button>
+            </div>
+
+            <!-- Dashboard -->
+            <div class="lg:col-span-2 flex flex-col gap-6">
+                <!-- Cards -->
+                <div class="grid grid-cols-2 md:grid-cols-3 gap-4">
+                    <div class="glass-panel rounded-xl p-4 flex flex-col justify-center">
+                        <span class="text-gray-400 text-xs uppercase tracking-wider font-bold">Gasto Total</span>
+                        <span id="statTotal" class="text-2xl font-bold text-white mt-1">S/ 0.00</span>
+                    </div>
+                    <div class="glass-panel rounded-xl p-4 flex flex-col justify-center">
+                        <span class="text-gray-400 text-xs uppercase tracking-wider font-bold">Prom. Diario</span>
+                        <span id="statAvg" class="text-2xl font-bold text-blue-300 mt-1">S/ 0.00</span>
+                    </div>
+                    <div class="glass-panel rounded-xl p-4 flex flex-col justify-center col-span-2 md:col-span-1">
+                        <span class="text-gray-400 text-xs uppercase tracking-wider font-bold">Mayor Gasto</span>
+                        <div class="flex items-baseline justify-between mt-1">
+                            <span id="statMaxDay" class="text-lg font-bold text-red-300">-</span>
+                            <span id="statMaxValue" class="text-sm text-gray-400 font-medium">S/ 0.00</span>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Gráficos: Contenedores asegurados en h-64 para responsive en móvil -->
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+                    <div class="glass-panel rounded-xl p-4 h-64 w-full relative">
+                        <canvas id="lineChart"></canvas>
+                    </div>
+                    <div class="glass-panel rounded-xl p-4 h-64 w-full relative">
+                        <canvas id="pieChart"></canvas>
+                    </div>
+                </div>
+
+                <!-- Historial -->
+                <div class="glass-panel rounded-xl p-5">
+                    <h2 class="text-lg font-bold mb-4 text-white">Historial</h2>
+                    <div id="historyContainer" class="space-y-4 max-h-96 overflow-y-auto">
+                        <div class="text-gray-500 text-center py-4">Ingresa tus datos para ver el historial.</div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Script de Lógica PWA y App -->
+    <script>
+        // --- 1. REGISTRO DEL SERVICE WORKER (PWA) ---
+        if ('serviceWorker' in navigator) {
+            window.addEventListener('load', () => {
+                navigator.serviceWorker.register('./sw.js')
+                    .then(reg => console.log('Service Worker registrado con éxito.'))
+                    .catch(err => console.error('Error al registrar Service Worker:', err));
+            });
+        }
+
+        // --- 2. LÓGICA DE LA APLICACIÓN ---
+        let evolutionChartInstance = null;
+        let categoryChartInstance = null;
+
+        const categoriesMap = {
+            'Comida': ['desayuno', 'almuerzo', 'cena', 'broaster', 'refresco', 'galleta', 'agua', 'comida', 'salchipapa'],
+            'Transporte': ['parkeo', 'parqueo', 'gasolina', 'pasaje', 'taxi', 'bus', 'peaje'],
+            'Deporte/Entretenimiento': ['cancha', 'futbol', 'cine', 'juego', 'volt', 'masaje']
+        };
+
+        function init() {
+            const savedText = localStorage.getItem('rawKeepText');
+            if (savedText) {
+                document.getElementById('expenseInput').value = savedText;
+                processData();
+            }
+        }
+
+        function categorizeItem(itemName) {
+            const nameLower = itemName.toLowerCase();
+            for (const [category, keywords] of Object.entries(categoriesMap)) {
+                if (keywords.some(kw => nameLower.includes(kw))) return category;
+            }
+            return 'Otros';
+        }
+
+        function processData() {
+            const rawText = document.getElementById('expenseInput').value;
+            localStorage.setItem('rawKeepText', rawText);
+            
+            const lines = rawText.split('\n').map(line => line.trim()).filter(line => line !== '');
+            const parsedData = [];
+            let currentDateObj = null;
+
+            const dateRegex = /^(\d{1,2}[\/\-]\d{1,2}[\/\-]\d{2,4})$/;
+            const itemRegex = /^(.+?)\s*=\s*(\d+(\.\d+)?)$/;
+
+            for (let line of lines) {
+                if (dateRegex.test(line)) {
+                    const dateStr = line;
+                    currentDateObj = parsedData.find(d => d.date === dateStr);
+                    if (!currentDateObj) {
+                        currentDateObj = { date: dateStr, items: [], totalDay: 0 };
+                        parsedData.push(currentDateObj);
+                    }
+                } else {
+                    const match = line.match(itemRegex);
+                    if (match && currentDateObj) {
+                        const name = match[1].trim();
+                        const value = parseFloat(match[2]);
+                        const category = categorizeItem(name);
+                        currentDateObj.items.push({ name, value, category });
+                        currentDateObj.totalDay += value;
+                    }
+                }
+            }
+            updateDashboard(parsedData);
+        }
+
+        function updateDashboard(data) {
+            if (data.length === 0) return;
+
+            let totalAcumulado = 0;
+            let maxDay = data[0];
+            const categoryTotals = {};
+
+            data.forEach(day => {
+                totalAcumulado += day.totalDay;
+                if (day.totalDay > maxDay.totalDay) maxDay = day;
+                day.items.forEach(item => {
+                    categoryTotals[item.category] = (categoryTotals[item.category] || 0) + item.value;
+                });
+            });
+
+            document.getElementById('statTotal').innerText = `S/ ${totalAcumulado.toFixed(2)}`;
+            document.getElementById('statAvg').innerText = `S/ ${(totalAcumulado / data.length).toFixed(2)}`;
+            document.getElementById('statMaxDay').innerText = maxDay.date;
+            document.getElementById('statMaxValue').innerText = `S/ ${maxDay.totalDay.toFixed(2)}`;
+
+            renderCharts(data, categoryTotals);
+            renderHistory(data);
+        }
+
+        function renderCharts(data, categoryTotals) {
+            Chart.defaults.color = '#cbd5e1';
+            
+            const labelsLine = data.map(d => d.date);
+            const dataLine = data.map(d => d.totalDay);
+
+            if (evolutionChartInstance) evolutionChartInstance.destroy();
+            evolutionChartInstance = new Chart(document.getElementById('lineChart').getContext('2d'), {
+                type: 'line',
+                data: {
+                    labels: labelsLine,
+                    datasets: [{
+                        label: 'Gasto', data: dataLine, borderColor: '#8b5cf6', backgroundColor: 'rgba(139, 92, 246, 0.2)', borderWidth: 2, tension: 0.3, fill: true
+                    }]
+                },
+                options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } } }
+            });
+
+            if (categoryChartInstance) categoryChartInstance.destroy();
+            categoryChartInstance = new Chart(document.getElementById('pieChart').getContext('2d'), {
+                type: 'doughnut',
+                data: {
+                    labels: Object.keys(categoryTotals),
+                    datasets: [{ data: Object.values(categoryTotals), backgroundColor: ['#8b5cf6', '#3b82f6', '#10b981', '#f59e0b', '#ec4899'], borderWidth: 0 }]
+                },
+                options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { position: 'bottom', labels: { boxWidth: 10, padding: 10 } } } }
+            });
+        }
+
+        function renderHistory(data) {
+            const container = document.getElementById('historyContainer');
+            container.innerHTML = ''; 
+
+            data.forEach(day => {
+                const dayBlock = document.createElement('div');
+                dayBlock.className = 'bg-gray-800/60 rounded-xl p-4 border border-gray-700/50 shadow-sm';
+                
+                let itemsHtml = day.items.map(item => {
+                    let catColor = 'text-gray-400';
+                    if(item.category === 'Comida') catColor = 'text-purple-400';
+                    if(item.category === 'Transporte') catColor = 'text-blue-400';
+                    if(item.category === 'Deporte/Entretenimiento') catColor = 'text-green-400';
+                    // Elementos de lista de mínimo 36px para no errar con el dedo al hacer scroll
+                    return `
+                        <li class="flex justify-between items-center py-2 text-sm text-gray-200">
+                            <div class="flex items-center gap-2">
+                                <span class="w-2 h-2 rounded-full bg-current ${catColor}"></span>
+                                <span>${item.name}</span>
+                            </div>
+                            <span class="font-mono text-gray-300">S/ ${item.value.toFixed(2)}</span>
+                        </li>`;
+                }).join('');
+
+                dayBlock.innerHTML = `
+                    <div class="flex justify-between items-center mb-2 border-b border-gray-600 pb-3">
+                        <span class="font-bold text-keepAccent text-lg">${day.date}</span>
+                        <span class="font-bold text-white bg-black/30 px-3 py-1 rounded-full text-sm">Total: S/ ${day.totalDay.toFixed(2)}</span>
+                    </div>
+                    <ul class="divide-y divide-gray-700/50">${itemsHtml}</ul>
+                `;
+                container.appendChild(dayBlock);
+            });
+        }
+
+        window.addEventListener('DOMContentLoaded', init);
+    </script>
+</body>
+</html>

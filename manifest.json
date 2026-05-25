@@ -1,0 +1,22 @@
+{
+  "name": "Control de Gastos Inteligente",
+  "short_name": "Gastos Keep",
+  "description": "App para parsear notas de gastos de Google Keep.",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#1e1c3a",
+  "theme_color": "#2b2d5c",
+  "orientation": "portrait",
+  "icons": [
+    {
+      "src": "icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}
